@@ -48,6 +48,9 @@ class SampleLibrary {
 
   int samplesFor(String outline) => _entries[outline]?.strokes.length ?? 0;
 
+  /// Removes an outline and all its samples.
+  void removeOutline(String outline) => _entries.remove(outline);
+
   /// Checks a sample about to be saved under [outline]. Returns [LooksLike]
   /// when it is close to a different outline's samples.
   SaveCheck check(String outline, List<Offset> stroke) {

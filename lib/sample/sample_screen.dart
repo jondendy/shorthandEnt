@@ -41,12 +41,20 @@ class _SampleScreenState extends State<SampleScreen> {
     super.dispose();
   }
 
-  /// The drawn outline as one point list. Teeline outlines are normally a
-  /// single joined stroke, so multiple strokes are joined in drawing order.
+  /// The drawn outline as one point list, joining strokes in drawing order.
   List<Offset> _points() => [
         for (final s in _ink.strokes)
           for (final p in s.points) p.position,
       ];
+
+  Future<void> _persist() async {
+    try {
+      await widget.store.save(widget.library);
+    } catch (e) {
+      _say('Could not save to ${widget.store.file.path}: $e');
+      rethrow;
+    }
+  }
 
   Future<void> _save() async {
     final points = _points();
@@ -82,7 +90,7 @@ class _SampleScreenState extends State<SampleScreen> {
         check.existingOutline,
         check.existingWord,
       );
-      if (different == null) return; // cancelled, keep the drawing
+      if (!mounted || different == null) return; // cancelled
       if (!different) {
         target = check.existingOutline;
         targetWord = check.existingWord;
@@ -90,15 +98,55 @@ class _SampleScreenState extends State<SampleScreen> {
     }
 
     widget.library.add(outline: target, word: targetWord, stroke: points);
-    await widget.store.save(widget.library);
-    _ink.clear();
     setState(() {
       _choice = target;
       _outlineText.clear();
       _wordText.clear();
+      _ink.clear();
       _message =
-          'Saved "$target" ($targetWord). ${widget.library.samplesFor(target)} sample(s).';
+          'Saved "$target" ($targetWord), ${widget.library.samplesFor(target)} sample(s).';
     });
+    try {
+      await _persist();
+    } catch (_) {
+      // _persist already showed the error message.
+    }
+  }
+
+  Future<void> _deleteOutline(String outline) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete outline?'),
+        content: Text(
+          'Delete "$outline" (${widget.library.wordFor(outline)}) and all '
+          '${widget.library.samplesFor(outline)} of its samples?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    widget.library.removeOutline(outline);
+    setState(() {
+      if (_choice == outline) {
+        final outlines = widget.library.outlines;
+        _choice = outlines.isEmpty ? _newOutline : outlines.first;
+      }
+      _message = 'Deleted "$outline".';
+    });
+    try {
+      await _persist();
+    } catch (_) {}
   }
 
   /// Returns true for "different words", false for "same word", or null if
@@ -134,102 +182,152 @@ class _SampleScreenState extends State<SampleScreen> {
     );
   }
 
-  void _say(String text) => setState(() => _message = text);
+  void _say(String text) {
+    if (mounted) setState(() => _message = text);
+  }
+
+  Widget _outlineList(BuildContext context) {
+    final library = widget.library;
+    final outlines = library.outlines;
+    if (outlines.isEmpty) {
+      return const Center(child: Text('No outlines saved yet.'));
+    }
+    return ListView.builder(
+      itemCount: outlines.length,
+      itemBuilder: (context, i) {
+        final o = outlines[i];
+        final count = library.samplesFor(o);
+        return ListTile(
+          dense: true,
+          title: Text('$o  →  ${library.wordFor(o)}'),
+          subtitle: Text('$count sample${count == 1 ? '' : 's'}'),
+          trailing: IconButton(
+            tooltip: 'Delete outline',
+            icon: const Icon(Icons.delete_outline),
+            onPressed: () => _deleteOutline(o),
+          ),
+        );
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final library = widget.library;
     final isNew = _choice == _newOutline;
-    final outline = Theme.of(context).colorScheme.outline;
+    final outlineColor = Theme.of(context).colorScheme.outline;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Sample collection')),
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-            child: Row(
-              children: [
-                Expanded(
-                  child: DropdownButton<String>(
-                    isExpanded: true,
-                    value: _choice,
-                    items: [
-                      for (final o in library.outlines)
-                        DropdownMenuItem(
-                          value: o,
-                          child: Text('$o (${library.wordFor(o)})'),
-                        ),
-                      const DropdownMenuItem(
-                        value: _newOutline,
-                        child: Text('+ New outline'),
-                      ),
-                    ],
-                    onChanged: (v) => setState(() => _choice = v!),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (isNew)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _outlineText,
-                      decoration: const InputDecoration(
-                        labelText: 'Outline',
-                        isDense: true,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextField(
-                      controller: _wordText,
-                      decoration: const InputDecoration(
-                        labelText: 'Word',
-                        isDense: true,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          // Top half: saved outlines.
           Expanded(
             child: Container(
-              margin: const EdgeInsets.all(12),
+              margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
               decoration: BoxDecoration(
-                border: Border.all(color: outline),
+                border: Border.all(color: outlineColor),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: InkPad(controller: _ink),
+                child: _outlineList(context),
               ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-            child: Row(
-              children: [
-                OutlinedButton(
-                  onPressed: _ink.clear,
-                  child: const Text('Clear'),
-                ),
-                const Spacer(),
-                FilledButton(
-                  onPressed: _save,
-                  child: const Text('Save sample'),
-                ),
-              ],
+          // Bottom half: entry controls and pad.
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButton<String>(
+                          isExpanded: true,
+                          value: _choice,
+                          items: [
+                            for (final o in library.outlines)
+                              DropdownMenuItem(
+                                value: o,
+                                child: Text('$o (${library.wordFor(o)})'),
+                              ),
+                            const DropdownMenuItem(
+                              value: _newOutline,
+                              child: Text('+ New outline'),
+                            ),
+                          ],
+                          onChanged: (v) => setState(() => _choice = v!),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (isNew)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _outlineText,
+                            decoration: const InputDecoration(
+                              labelText: 'Outline',
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: _wordText,
+                            decoration: const InputDecoration(
+                              labelText: 'Word',
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: Container(
+                      decoration: BoxDecoration(
+                        border: Border.all(color: outlineColor),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: InkPad(controller: _ink, guides: const [0.5]),
+                      ),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      OutlinedButton(
+                        onPressed: _ink.clear,
+                        child: const Text('Clear'),
+                      ),
+                      const Spacer(),
+                      FilledButton(
+                        onPressed: _save,
+                        child: const Text('Save sample'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _message,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  Text(
+                    'File: ${widget.store.file.path}',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
+                  const SizedBox(height: 8),
+                ],
+              ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Text(_message),
           ),
         ],
       ),

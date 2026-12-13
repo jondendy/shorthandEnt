@@ -36,6 +36,7 @@ class _CapturePageState extends State<CapturePage> {
   final _ink = InkController();
   SampleLibrary? _library;
   SampleStore? _store;
+  String? _loadError;
 
   @override
   void initState() {
@@ -43,15 +44,21 @@ class _CapturePageState extends State<CapturePage> {
     _loadSamples();
   }
 
+  /// If loading fails, the library stays null so the screen never saves an
+  /// empty library over the existing file.
   Future<void> _loadSamples() async {
-    final dir = await getApplicationDocumentsDirectory();
-    final store = SampleStore(File('${dir.path}/samples.json'));
-    final library = await store.load();
-    if (mounted) {
-      setState(() {
-        _store = store;
-        _library = library;
-      });
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final store = SampleStore(File('${dir.path}/samples.json'));
+      final library = await store.load();
+      if (mounted) {
+        setState(() {
+          _store = store;
+          _library = library;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _loadError = 'Could not load samples: $e');
     }
   }
 
@@ -115,6 +122,11 @@ class _CapturePageState extends State<CapturePage> {
               child: Text('Strokes captured: ${_ink.strokes.length}'),
             ),
           ),
+          if (_loadError != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(_loadError!, textAlign: TextAlign.center),
+            ),
         ],
       ),
     );

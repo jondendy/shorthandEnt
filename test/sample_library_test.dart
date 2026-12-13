@@ -86,4 +86,15 @@ void main() {
     expect(restored.wordFor('wk'), 'week');
     expect(restored.recognise(flat)?.label, 'wk');
   });
+
+  test('removeOutline deletes the outline and its samples', () {
+    final lib = SampleLibrary()
+      ..add(outline: 'wk', word: 'week', stroke: flat)
+      ..add(outline: 'o', word: 'oh', stroke: circle(Offset.zero, 40));
+
+    lib.removeOutline('wk');
+
+    expect(lib.outlines, ['o']);
+    expect(lib.recognise(flat), isNull);
+  });
 }
