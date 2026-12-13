@@ -1,7 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'ink/ink_controller.dart';
 import 'ink/ink_pad.dart';
+import 'recognition/sample_library.dart';
+import 'recognition/sample_store.dart';
+import 'sample/sample_screen.dart';
 
 void main() => runApp(const ShorthandApp());
 
@@ -28,11 +34,43 @@ class CapturePage extends StatefulWidget {
 
 class _CapturePageState extends State<CapturePage> {
   final _ink = InkController();
+  SampleLibrary? _library;
+  SampleStore? _store;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSamples();
+  }
+
+  Future<void> _loadSamples() async {
+    final dir = await getApplicationDocumentsDirectory();
+    final store = SampleStore(File('${dir.path}/samples.json'));
+    final library = await store.load();
+    if (mounted) {
+      setState(() {
+        _store = store;
+        _library = library;
+      });
+    }
+  }
 
   @override
   void dispose() {
     _ink.dispose();
     super.dispose();
+  }
+
+  void _openSamples() {
+    final library = _library;
+    final store = _store;
+    if (library == null || store == null) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SampleScreen(library: library, store: store),
+      ),
+    );
   }
 
   @override
@@ -43,6 +81,11 @@ class _CapturePageState extends State<CapturePage> {
       appBar: AppBar(
         title: const Text('Shorthand'),
         actions: [
+          IconButton(
+            tooltip: 'Sample collection',
+            icon: const Icon(Icons.school_outlined),
+            onPressed: _openSamples,
+          ),
           IconButton(
             tooltip: 'Clear',
             icon: const Icon(Icons.delete_outline),
