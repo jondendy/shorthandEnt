@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:ui' show Offset;
 import 'dart:typed_data';
 
@@ -119,6 +120,39 @@ class _SampleScreenState extends State<SampleScreen> {
     await _persist();
   }
 
+  /// Returns true for "different words", false for "same word", or null if
+  /// the user cancelled.
+  Future<bool?> _askDifferentWords(
+    String newOutline,
+    String existing,
+    String existingWord,
+  ) {
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Looks similar'),
+        content: Text(
+          'This shape is close to "$existing" ($existingWord). '
+          'Are "$newOutline" and "$existing" meant to be different words?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('No, save as "$existing"'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Yes, different'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<bool> _confirm(String title, String text, String action) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -185,39 +219,48 @@ class _SampleScreenState extends State<SampleScreen> {
   }
 
   Future<void> _export() async {
-    final bytes = Uint8List.fromList(
-      utf8.encode(widget.library.exportJson()),
-    );
-    final path = await FilePicker.platform.saveFile(
+    final bytes = Uint8List.fromList(utf8.encode(widget.library.exportJson()));
+    final uri = await FilePicker.saveFile(
       dialogTitle: 'Export samples',
       fileName: 'shorthand-samples.json',
-      type: FileType.custom,
-      allowedExtensions: const ['json'],
+      mimeType: 'application/json',
       bytes: bytes,
     );
-    _say(path == null
+    _say(uri == null
         ? 'Export cancelled.'
         : 'Exported ${widget.library.outlines.length} outline(s).');
   }
 
   Future<void> _import() async {
-    final FilePickerResult? picked;
+    final List<PlatformFile> picked;
     try {
-      picked = await FilePicker.platform.pickFiles(
+      picked = await FilePicker.pickFiles(
+        dialogTitle: 'Import samples',
         type: FileType.custom,
         allowedExtensions: const ['json'],
-        withData: true,
       );
     } catch (e) {
       _say('Could not open the file picker: $e');
       return;
     }
-    final bytes = picked?.files.single.bytes;
-    if (bytes == null) return; // cancelled
+    if (picked.isEmpty) return; // cancelled
+
+    final String text;
+    try {
+      final path = picked.single.path;
+      if (path == null) {
+        _say('Could not read the file: the picker gave no file path.');
+        return;
+      }
+      text = await File(path).readAsString();
+    } catch (e) {
+      _say('Could not read the file: $e');
+      return;
+    }
 
     final int added;
     try {
-      added = widget.library.importJson(utf8.decode(bytes));
+      added = widget.library.importJson(text);
     } catch (e) {
       _say('Import failed, nothing changed: $e');
       return;
