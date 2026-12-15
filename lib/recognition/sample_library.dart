@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:ui' show Offset;
 
+import 'baseline.dart';
 import 'geometry.dart';
 import 'template_matcher.dart';
 
@@ -22,6 +23,14 @@ class LooksLike extends SaveCheck {
   final String existingOutline;
   final String existingWord;
 }
+
+/// Added to the score when the start side of a stroke differs from the sample.
+/// Shape distances are in the same units, so this is a tuning constant.
+const double sideMismatchPenalty = 0.15;
+
+/// Added to the score when one passes through the baseline and the other
+/// does not.
+const double crossMismatchPenalty = 0.10;
 
 /// Weight of an imported sample. Drawn samples count at 1.0, so an imported
 /// sample must be about 25% closer than a drawn one to win.
@@ -70,7 +79,7 @@ class SampleLibrary {
   /// Checks a sample about to be saved under [outline]. Returns [LooksLike]
   /// when it is close to a different outline's samples.
   SaveCheck check(String outline, List<Offset> stroke) {
-    final near = _nearest(stroke);
+    final near = _nearest(stroke, null);
     if (near == null || near.outline == outline) return const SafeToSave();
     if (near.distance > similarThreshold) return const SafeToSave();
     return LooksLike(near.outline, _entries[near.outline]!.word);
@@ -100,11 +109,32 @@ class SampleLibrary {
   void removeOutline(String outline) => _entries.remove(outline);
 
   /// Returns the closest outline, or null if nothing is within
-  /// [matchThreshold].
-  ShapeMatch? recognise(List<Offset> stroke) {
-    final near = _nearest(stroke);
+  /// [matchThreshold]. Pass [baselineY] to include baseline side and crossing.
+  ShapeMatch? recognise(List<Offset> stroke, {double? baselineY}) {
+    final near = _nearest(stroke, baselineY);
     if (near == null || near.distance > matchThreshold) return null;
     return ShapeMatch(near.outline, near.distance);
+  }
+
+  /// The best score for each outline, closest first, at most [count] long.
+  /// Unlike [recognise] this has no threshold, so the caller can always show
+  /// the likeliest choices.
+  List<ShapeMatch> candidates(
+    List<Offset> stroke, {
+    double? baselineY,
+    int count = 3,
+  }) {
+    final best = <String, double>{};
+    for (final hit in _scores(stroke, baselineY)) {
+      final current = best[hit.outline];
+      if (current == null || hit.score < current) {
+        best[hit.outline] = hit.score;
+      }
+    }
+    final ranked = [
+      for (final e in best.entries) ShapeMatch(e.key, e.value),
+    ]..sort((a, b) => a.distance.compareTo(b.distance));
+    return ranked.take(count).toList();
   }
 
   /// Merges a library from JSON text into this one. Existing outlines keep
@@ -172,21 +202,52 @@ class SampleLibrary {
     return library;
   }
 
-  /// Closest sample by weighted distance: a sample's raw distance divided by
-  /// its weight, so imported samples score worse than drawn ones.
-  ({String outline, double distance})? _nearest(List<Offset> stroke) {
-    if (_entries.isEmpty) return null;
+  /// Every sample's score against [stroke]: weighted shape distance, plus
+  /// baseline penalties when [baselineY] is given.
+  Iterable<({String outline, double score})> _scores(
+    List<Offset> stroke,
+    double? baselineY,
+  ) sync* {
+    if (_entries.isEmpty) return;
     final probe = prepare(stroke, samples);
-    ({String outline, double distance})? best;
+    final probeFeatures =
+        baselineY == null ? null : baselineFeatures(stroke, baselineY);
     for (final e in _entries.entries) {
       for (final s in e.value.samples) {
-        final d = meanDistance(probe, prepare(s.points, samples)) / s.weight;
-        if (best == null || d < best.distance) {
-          best = (outline: e.key, distance: d);
+        var score = meanDistance(probe, prepare(s.points, samples)) / s.weight;
+        if (probeFeatures != null) {
+          score += _penalty(
+            probeFeatures,
+            baselineFeatures(s.points, baselineY!),
+          );
         }
+        yield (outline: e.key, score: score);
+      }
+    }
+  }
+
+  /// Closest sample by weighted score, or null if there are none.
+  ({String outline, double distance})? _nearest(
+    List<Offset> stroke,
+    double? baselineY,
+  ) {
+    ({String outline, double distance})? best;
+    for (final hit in _scores(stroke, baselineY)) {
+      if (best == null || hit.score < best.distance) {
+        best = (outline: hit.outline, distance: hit.score);
       }
     }
     return best;
+  }
+
+  double _penalty(BaselineFeatures a, BaselineFeatures b) {
+    var total = 0.0;
+    // A stroke that never leaves the band has no side, so it is not penalised.
+    if (a.startSide != 0 && b.startSide != 0 && a.startSide != b.startSide) {
+      total += sideMismatchPenalty;
+    }
+    if (a.crosses != b.crosses) total += crossMismatchPenalty;
+    return total;
   }
 }
 

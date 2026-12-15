@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'ink/ink_controller.dart';
 import 'ink/ink_pad.dart';
 import 'recognition/sample_library.dart';
+import 'recognition/template_matcher.dart';
 import 'recognition/sample_store.dart';
 import 'sample/sample_screen.dart';
 
@@ -38,10 +39,45 @@ class _CapturePageState extends State<CapturePage> {
   SampleStore? _store;
   String? _loadError;
 
+  /// Strokes already handled, so each pen-up is recognised once.
+  int _seenStrokes = 0;
+  double _padHeight = 0;
+  List<ShapeMatch> _candidates = const [];
+  String? _output;
+
+  /// The dashed baseline on the pad: halfway down, as on the sample screen.
+  double get _baselineY => _padHeight * 0.5;
+
   @override
   void initState() {
     super.initState();
+    _ink.addListener(_onInk);
     _loadSamples();
+  }
+
+  /// The stroke list grows only on pen-up, so this recognises each stroke
+  /// once and ignores pointer moves.
+  void _onInk() {
+    final strokes = _ink.strokes;
+    if (strokes.isEmpty) {
+      _seenStrokes = 0;
+      if (_candidates.isNotEmpty || _output != null) {
+        setState(() {
+          _candidates = const [];
+          _output = null;
+        });
+      }
+      return;
+    }
+    if (strokes.length == _seenStrokes) return;
+    _seenStrokes = strokes.length;
+
+    final library = _library;
+    final last = [for (final p in strokes.last.points) p.position];
+    final found = library == null || library.outlines.isEmpty
+        ? const <ShapeMatch>[]
+        : library.candidates(last, baselineY: _baselineY, count: 3);
+    setState(() => _candidates = found);
   }
 
   /// If loading fails, the library stays null so the screen never saves an
@@ -64,6 +100,7 @@ class _CapturePageState extends State<CapturePage> {
 
   @override
   void dispose() {
+    _ink.removeListener(_onInk);
     _ink.dispose();
     super.dispose();
   }
@@ -76,6 +113,30 @@ class _CapturePageState extends State<CapturePage> {
       context,
       MaterialPageRoute(
         builder: (_) => SampleScreen(library: library, store: store),
+      ),
+    );
+  }
+
+  /// The likeliest matches as tappable choices. Tapping one shows its word.
+  Widget _candidateRow() {
+    final library = _library;
+    if (_candidates.isEmpty || library == null) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 8,
+        children: [
+          for (final c in _candidates)
+            ActionChip(
+              label: Text(library.wordFor(c.label) ?? c.label),
+              onPressed: () => setState(() {
+                _output = library.wordFor(c.label) ?? c.label;
+              }),
+            ),
+        ],
       ),
     );
   }
@@ -111,7 +172,12 @@ class _CapturePageState extends State<CapturePage> {
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: InkPad(controller: _ink),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    _padHeight = constraints.maxHeight;
+                    return InkPad(controller: _ink, guides: const [0.5]);
+                  },
+                ),
               ),
             ),
           ),
@@ -122,6 +188,15 @@ class _CapturePageState extends State<CapturePage> {
               child: Text('Strokes captured: ${_ink.strokes.length}'),
             ),
           ),
+          _candidateRow(),
+          if (_output != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                _output!,
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+            ),
           if (_loadError != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
