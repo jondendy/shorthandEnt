@@ -25,6 +25,9 @@ class SampleScreen extends StatefulWidget {
 }
 
 class _SampleScreenState extends State<SampleScreen> {
+  /// Height of the drawing pad, saved with each sample so baseline positions
+  /// can be compared with the entry pad.
+  double _padHeight = 0;
   final _ink = InkController();
   final _outlineText = TextEditingController();
   final _wordText = TextEditingController();
@@ -108,7 +111,12 @@ class _SampleScreenState extends State<SampleScreen> {
       }
     }
 
-    widget.library.add(outline: target, word: targetWord, stroke: points);
+    widget.library.add(
+      outline: target,
+      word: targetWord,
+      stroke: points,
+      padHeight: _padHeight > 0 ? _padHeight : null,
+    );
     setState(() {
       _choice = target;
       _outlineText.clear();
@@ -401,7 +409,12 @@ class _SampleScreenState extends State<SampleScreen> {
                       ),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(12),
-                        child: InkPad(controller: _ink, guides: const [0.5]),
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            _padHeight = constraints.maxHeight;
+                            return InkPad(controller: _ink, guides: const [0.5]);
+                          },
+                        ),
                       ),
                     ),
                   ),

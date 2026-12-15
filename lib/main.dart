@@ -45,9 +45,6 @@ class _CapturePageState extends State<CapturePage> {
   List<ShapeMatch> _candidates = const [];
   String? _output;
 
-  /// The dashed baseline on the pad: halfway down, as on the sample screen.
-  double get _baselineY => _padHeight * 0.5;
-
   @override
   void initState() {
     super.initState();
@@ -76,7 +73,11 @@ class _CapturePageState extends State<CapturePage> {
     final last = [for (final p in strokes.last.points) p.position];
     final found = library == null || library.outlines.isEmpty
         ? const <ShapeMatch>[]
-        : library.candidates(last, baselineY: _baselineY, count: 3);
+        : library.candidates(
+            last,
+            padHeight: _padHeight > 0 ? _padHeight : null,
+            count: 3,
+          );
     setState(() => _candidates = found);
   }
 

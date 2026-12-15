@@ -1,10 +1,10 @@
 import 'dart:ui' show Offset;
 
-/// Pixels either side of the baseline that count as touching it. Small
-/// wobbles at the start or end of a stroke fall inside this band.
-const double baselineBand = 6.0;
+/// Band either side of the baseline that counts as touching it, as a fraction
+/// of pad height. Small wobbles at the start or end of a stroke fall inside it.
+const double baselineBandFraction = 0.03;
 
-/// Where a stroke sits against the baseline (the dashed line).
+/// Where a stroke sits against the baseline (the dashed line, halfway down).
 class BaselineFeatures {
   const BaselineFeatures({required this.startSide, required this.crosses});
 
@@ -16,13 +16,17 @@ class BaselineFeatures {
   final bool crosses;
 }
 
-/// Works out [BaselineFeatures] for raw pad points. Screen y grows downward,
-/// so a point above the baseline has a smaller y than [baselineY].
+/// Works out [BaselineFeatures] for points in pad coordinates. [padHeight] is
+/// the height of the pad the points were drawn on, so samples and entries
+/// drawn on different sized pads compare the same way. Screen y grows
+/// downward, so a point above the baseline has a smaller y.
 BaselineFeatures baselineFeatures(
   List<Offset> points,
-  double baselineY, {
-  double band = baselineBand,
+  double padHeight, {
+  double bandFraction = baselineBandFraction,
 }) {
+  final baselineY = padHeight * 0.5;
+  final band = padHeight * bandFraction;
   var startSide = 0;
   var sawAbove = false;
   var sawBelow = false;

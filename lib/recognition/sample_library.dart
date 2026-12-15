@@ -38,10 +38,14 @@ const double importedWeight = 0.75;
 
 /// One stored outline sample, drawn by the user or imported.
 class Sample {
-  const Sample(this.points, {this.imported = false});
+  const Sample(this.points, {this.imported = false, this.padHeight});
 
   final List<Offset> points;
   final bool imported;
+
+  /// Height of the pad this sample was drawn on. Null for samples saved before
+  /// this was recorded; those are compared on shape only.
+  final double? padHeight;
 
   double get weight => imported ? importedWeight : 1.0;
 }
@@ -92,9 +96,10 @@ class SampleLibrary {
     required String word,
     required List<Offset> stroke,
     bool imported = false,
+    double? padHeight,
   }) {
     final entry = _entries.putIfAbsent(outline, () => _Entry(word));
-    entry.samples.add(Sample(stroke, imported: imported));
+    entry.samples.add(Sample(stroke, imported: imported, padHeight: padHeight));
   }
 
   /// Removes one sample. An outline with no samples left is removed with its
@@ -109,9 +114,9 @@ class SampleLibrary {
   void removeOutline(String outline) => _entries.remove(outline);
 
   /// Returns the closest outline, or null if nothing is within
-  /// [matchThreshold]. Pass [baselineY] to include baseline side and crossing.
-  ShapeMatch? recognise(List<Offset> stroke, {double? baselineY}) {
-    final near = _nearest(stroke, baselineY);
+  /// [matchThreshold]. Pass [padHeight] to include baseline side and crossing.
+  ShapeMatch? recognise(List<Offset> stroke, {double? padHeight}) {
+    final near = _nearest(stroke, padHeight);
     if (near == null || near.distance > matchThreshold) return null;
     return ShapeMatch(near.outline, near.distance);
   }
@@ -121,11 +126,11 @@ class SampleLibrary {
   /// the likeliest choices.
   List<ShapeMatch> candidates(
     List<Offset> stroke, {
-    double? baselineY,
+    double? padHeight,
     int count = 3,
   }) {
     final best = <String, double>{};
-    for (final hit in _scores(stroke, baselineY)) {
+    for (final hit in _scores(stroke, padHeight)) {
       final current = best[hit.outline];
       if (current == null || hit.score < current) {
         best[hit.outline] = hit.score;
@@ -148,7 +153,13 @@ class SampleLibrary {
     for (final outline in incoming.outlines) {
       final word = incoming.wordFor(outline)!;
       for (final s in incoming.samplesOf(outline)) {
-        add(outline: outline, word: word, stroke: s.points, imported: s.imported);
+        add(
+          outline: outline,
+          word: word,
+          stroke: s.points,
+          imported: s.imported,
+          padHeight: s.padHeight,
+        );
         added++;
       }
     }
@@ -165,6 +176,7 @@ class SampleLibrary {
               for (final s in e.value.samples)
                 {
                   'source': s.imported ? 'imported' : 'drawn',
+                  if (s.padHeight != null) 'padHeight': s.padHeight,
                   'points': [
                     for (final p in s.points) [p.dx, p.dy],
                   ],
@@ -186,6 +198,7 @@ class SampleLibrary {
             word: word,
             stroke: _pointsFrom(m['points'] as List),
             imported: m['source'] == 'imported',
+            padHeight: (m['padHeight'] as num?)?.toDouble(),
           );
         }
       } else {
@@ -203,22 +216,23 @@ class SampleLibrary {
   }
 
   /// Every sample's score against [stroke]: weighted shape distance, plus
-  /// baseline penalties when [baselineY] is given.
+  /// baseline penalties when [padHeight] is given. A sample without a recorded
+  /// pad height gets shape distance only.
   Iterable<({String outline, double score})> _scores(
     List<Offset> stroke,
-    double? baselineY,
+    double? padHeight,
   ) sync* {
     if (_entries.isEmpty) return;
     final probe = prepare(stroke, samples);
     final probeFeatures =
-        baselineY == null ? null : baselineFeatures(stroke, baselineY);
+        padHeight == null ? null : baselineFeatures(stroke, padHeight);
     for (final e in _entries.entries) {
       for (final s in e.value.samples) {
         var score = meanDistance(probe, prepare(s.points, samples)) / s.weight;
-        if (probeFeatures != null) {
+        if (probeFeatures != null && s.padHeight != null) {
           score += _penalty(
             probeFeatures,
-            baselineFeatures(s.points, baselineY!),
+            baselineFeatures(s.points, s.padHeight!),
           );
         }
         yield (outline: e.key, score: score);
@@ -229,10 +243,10 @@ class SampleLibrary {
   /// Closest sample by weighted score, or null if there are none.
   ({String outline, double distance})? _nearest(
     List<Offset> stroke,
-    double? baselineY,
+    double? padHeight,
   ) {
     ({String outline, double distance})? best;
-    for (final hit in _scores(stroke, baselineY)) {
+    for (final hit in _scores(stroke, padHeight)) {
       if (best == null || hit.score < best.distance) {
         best = (outline: hit.outline, distance: hit.score);
       }
